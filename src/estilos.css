@@ -223,6 +223,19 @@ a:focus-visible, select:focus-visible, button:focus-visible, .tarjeta--enlace:fo
 .selector-periodo__error { flex-basis: 100%; margin: 0; }
 .encabezado-impresion { display: none; }
 
+/* ---- Reportes de gastos, consumo y costos (Versión 10) ---- */
+.nota-impresion { display: none; }
+.reglas-reporte { margin-top: 1.25rem; padding: .9rem 1.1rem; border: 1px solid var(--borde); border-radius: 12px; background: var(--superficie); }
+.reglas-reporte h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
+.reglas-reporte ul { margin: 0; padding-left: 1.2rem; }
+.reglas-reporte li + li { margin-top: .25rem; }
+.tabla .fila-relacionada td:first-child { box-shadow: inset 4px 0 0 var(--aviso-texto); }
+.tabla .fila-preliminar th, .tabla .fila-preliminar td { background: var(--aviso); color: var(--aviso-texto); }
+.promedio-preliminar { margin-top: 1rem; padding: .9rem 1.1rem; border: 2px dashed var(--aviso-texto); border-radius: 12px; background: var(--aviso); color: var(--aviso-texto); }
+.promedio-preliminar h3 { margin: 0 0 .3rem; }
+.promedio-preliminar p { margin: .25rem 0; }
+.promedio-preliminar__cifra { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
 /* Vista imprimible: solo el reporte, con su título, período y fecha de generación; sin menús ni botones, y las filas no se cortan. */
 @media print {
   :root { --fondo: #fff; --superficie: #fff; --texto: #000; --texto-suave: #333; --borde: #999; --primario: #000; --menu-activo: #fff; color-scheme: light; }
@@ -235,6 +248,8 @@ a:focus-visible, select:focus-visible, button:focus-visible, .tarjeta--enlace:fo
   .encabezado-impresion h2 { margin: .15rem 0; font-size: 15pt; }
   .encabezado-impresion p { margin: 0; }
   .encabezado-impresion__institucion { font-weight: 700; }
+  .nota-impresion { display: block; margin: .75rem 0 0; font-size: 10pt; }
+  .reglas-reporte { border: 1px solid #000; background: #fff; margin-top: 1rem; padding: .5rem .75rem; break-inside: avoid; }
   .tabla-contenedor { overflow: visible; border: 0; }
   .tabla { width: 100%; border-collapse: collapse; }
   .tabla th, .tabla td { border: 1px solid #999; padding: .25rem .4rem; }
