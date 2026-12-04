@@ -29,4 +29,16 @@ describe('hoja de estilos de impresión', () => {
     expect(bloquePrint).toMatch(/--fondo:\s*#fff/);
     expect(bloquePrint).toMatch(/color-scheme:\s*light/);
   });
+
+  // V10: el total preliminar y el promedio mensual NO se imprimen; la nota de «componentes por confirmar» SÍ.
+  it('oculta al imprimir todo lo marcado como no-imprimir (el total preliminar y el promedio mensual llevan esa clase)', () => {
+    expect(bloquePrint).toMatch(/\.no-imprimir[^{]*\{[^}]*display:\s*none\s*!important/);
+  });
+  it('la nota de impresión de los reportes de costos está oculta en pantalla y visible al imprimir, sin que otra regla posterior la anule', () => {
+    const antesDelBloque = css.slice(0, css.indexOf('@media print'));
+    expect(antesDelBloque).toMatch(/\.nota-impresion\s*\{\s*display:\s*none;?\s*\}/); // en pantalla, oculta
+    expect(bloquePrint).toMatch(/\.nota-impresion\s*\{[^}]*display:\s*block/); // al imprimir, visible
+    expect(bloquePrint.match(/\.nota-impresion\s*\{[^}]*display:\s*none/g)).toBeNull(); // nada posterior la vuelve a ocultar
+  });
 });
+

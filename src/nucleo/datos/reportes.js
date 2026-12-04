@@ -1,10 +1,11 @@
-// REGLAS DE LOS REPORTES MENSUALES (Versión 9: RF-031, RF-032, RNF-086)
+// REGLAS DE LOS REPORTES MENSUALES (Versión 9: RF-031, RF-032, RNF-086; Versión 10: RF-033, RF-034, RF-036)
 // Funciones puras, sin acceso a datos. Las usa el adaptador de demostración y las debe reutilizar
 // (o replicar en la base, como consultas) cualquier adaptador real. Todo es de SOLO LECTURA: los reportes
 // salen de los movimientos y las compras guardados, así que solo reflejan operaciones confirmadas.
 import { ErrorDatos, CODIGOS } from './errores.js';
 import { diaEnCostaRica } from './movimientos.js';
 import { Decimal } from '../../compartido/utilidades/decimales.js';
+import { normalizarNombre } from '../../compartido/utilidades/texto.js';
 
 export const ANIO_MINIMO = 2000;
 export const ANIO_MAXIMO = 2100;
@@ -150,3 +151,139 @@ export function comprasDelMes(compras, lineas, movimientos, { desde, hasta }) {
     cantidadCompras: comprasConLineas.size, cantidadLineas: resultado.reduce((t, g) => t + g.cantidadLineas, 0),
   };
 }
+
+/**
+ * Valida un año 'AAAA' (texto o número) y devuelve { anio, meses }: los doce meses 'AAAA-MM'.
+ * Lanza VALIDACION con campos.anio si falta o no es válido.
+ */
+export function validarAnio(anio) {
+  const falla = (mensaje) => { throw new ErrorDatos(CODIGOS.VALIDACION, mensaje, { anio: mensaje }); };
+  const texto = typeof anio === 'number' && Number.isInteger(anio) ? String(anio) : anio;
+  if (typeof texto !== 'string' || !texto) falla('Elegí un año.');
+  if (!/^\d{4}$/.test(texto)) falla('El año no es válido. Usá cuatro cifras, por ejemplo 2026.');
+  const numero = Number(texto);
+  if (numero < ANIO_MINIMO || numero > ANIO_MAXIMO) falla(`El año debe estar entre ${ANIO_MINIMO} y ${ANIO_MAXIMO}.`);
+  return { anio: texto, meses: Array.from({ length: 12 }, (_, i) => `${texto}-${String(i + 1).padStart(2, '0')}`) };
+}
+
+const comparar = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * (V10, RF-033) Gastos de un período, agrupados por CONCEPTO (sin distinguir mayúsculas ni tildes). El período se cuenta por la
+ * FECHA DEL GASTO (`fechaGasto`, la que eligió el usuario). Cada gasto aparece UNA sola vez, con sus registros dentro de su concepto.
+ * Los gastos con `compraId` se cuentan como RELACIONADOS con una compra: siguen siendo un importe aparte (NO cambian el total de la
+ * compra) y se señalan para que nadie los sume dos veces por error. Importes exactos.
+ * Devuelve { grupos: [{ concepto, gastos, subtotal, cantidadGastos, totalRelacionados, cantidadRelacionados }], total, cantidadGastos,
+ *            totalRelacionados, cantidadRelacionados } (grupos sin ordenar; `gastos` son los registros originales, de la fecha más antigua a la más reciente).
+ */
+export function gastosDelMes(gastos, { desde, hasta }) {
+  const delPeriodo = gastos
+    .map((gasto, posicion) => ({ gasto, posicion }))
+    .filter(({ gasto }) => gasto.fechaGasto >= desde && gasto.fechaGasto <= hasta)
+    .sort((a, b) => comparar(a.gasto.fechaGasto, b.gasto.fechaGasto) || comparar(a.gasto.registradoEn ?? '', b.gasto.registradoEn ?? '') || a.posicion - b.posicion);
+  const grupos = new Map();
+  let total = new Decimal(0);
+  let totalRelacionados = new Decimal(0);
+  let cantidadRelacionados = 0;
+  for (const { gasto } of delPeriodo) {
+    const clave = normalizarNombre(gasto.concepto);
+    let g = grupos.get(clave);
+    if (!g) {
+      g = { concepto: gasto.concepto, gastos: [], subtotal: new Decimal(0), totalRelacionados: new Decimal(0), cantidadRelacionados: 0 };
+      grupos.set(clave, g);
+    }
+    g.gastos.push(gasto);
+    g.subtotal = g.subtotal.plus(gasto.importe);
+    total = total.plus(gasto.importe);
+    if (gasto.compraId) {
+      g.totalRelacionados = g.totalRelacionados.plus(gasto.importe);
+      g.cantidadRelacionados += 1;
+      totalRelacionados = totalRelacionados.plus(gasto.importe);
+      cantidadRelacionados += 1;
+    }
+  }
+  return {
+    grupos: [...grupos.values()].map((g) => ({
+      concepto: g.concepto, gastos: g.gastos, subtotal: g.subtotal.toFixed(2), cantidadGastos: g.gastos.length,
+      totalRelacionados: g.totalRelacionados.toFixed(2), cantidadRelacionados: g.cantidadRelacionados,
+    })),
+    total: total.toFixed(2), cantidadGastos: delPeriodo.length, totalRelacionados: totalRelacionados.toFixed(2), cantidadRelacionados,
+  };
+}
+
+/**
+ * (V10, RF-034) Consumos de un período, agrupados por producto. El período se cuenta por el DÍA de registro del consumo en hora de
+ * Costa Rica. Cada grupo trae las cantidades (en la unidad base del producto) y, APARTE, los costos registrados MANUALMENTE: un
+ * consumo sin costo es un valor FALTANTE (se cuenta en `consumosSinCosto`), nunca un cero ni un costo inventado.
+ * Devuelve { grupos: [{ productoId, unidadBaseId, consumos, subtotalCantidadBase, subtotalCosto, cantidadConsumos, consumosSinCosto }],
+ *            totalCostosRegistrados, cantidadConsumos, consumosSinCosto } (grupos sin ordenar; `consumos` = [{ consumo, movimiento }]).
+ */
+export function consumoDelMes(consumos, movimientos, { desde, hasta }) {
+  const movimientoPorId = new Map(movimientos.map((m) => [m.id, m]));
+  const delPeriodo = consumos
+    .map((consumo, posicion) => ({ consumo, posicion, movimiento: movimientoPorId.get(consumo.movimientoId) }))
+    .filter(({ consumo, movimiento }) => {
+      if (!movimiento) return false;
+      const dia = diaEnCostaRica(consumo.fechaRegistro);
+      return dia >= desde && dia <= hasta;
+    })
+    .sort((a, b) => comparar(a.consumo.fechaRegistro, b.consumo.fechaRegistro) || a.posicion - b.posicion);
+  const grupos = new Map();
+  let totalCostos = new Decimal(0);
+  let sinCosto = 0;
+  for (const { consumo, movimiento } of delPeriodo) {
+    let g = grupos.get(movimiento.productoId);
+    if (!g) {
+      g = { productoId: movimiento.productoId, unidadBaseId: movimiento.unidadBaseId, consumos: [], subtotalCantidadBase: new Decimal(0), subtotalCosto: new Decimal(0), consumosSinCosto: 0 };
+      grupos.set(movimiento.productoId, g);
+    }
+    g.consumos.push({ consumo, movimiento });
+    g.subtotalCantidadBase = g.subtotalCantidadBase.plus(movimiento.cantidadBase);
+    if (consumo.costoImporte === null || consumo.costoImporte === undefined) {
+      g.consumosSinCosto += 1;
+      sinCosto += 1;
+    } else {
+      g.subtotalCosto = g.subtotalCosto.plus(consumo.costoImporte);
+      totalCostos = totalCostos.plus(consumo.costoImporte);
+    }
+  }
+  return {
+    grupos: [...grupos.values()].map((g) => ({
+      productoId: g.productoId, unidadBaseId: g.unidadBaseId, consumos: g.consumos, subtotalCantidadBase: g.subtotalCantidadBase.toFixed(),
+      subtotalCosto: g.subtotalCosto.toFixed(2), cantidadConsumos: g.consumos.length, consumosSinCosto: g.consumosSinCosto,
+    })),
+    totalCostosRegistrados: totalCostos.toFixed(2), cantidadConsumos: delPeriodo.length, consumosSinCosto: sinCosto,
+  };
+}
+
+/**
+ * (V10, RF-036) Costos de un mes con TRES COMPONENTES SEPARADOS que no son intercambiables:
+ *   compras  = costo total de las líneas de compra del mes (por fecha de la compra)
+ *   gastos   = importe de los gastos del mes (por fecha del gasto), con los relacionados con una compra señalados
+ *   consumo  = costos registrados manualmente en los consumos del mes (los consumos sin costo son faltantes y NO suman)
+ * `totalPreliminar` es la suma de los tres y NUNCA es una cifra oficial: el hogar no definió qué categorías forman el total ni cómo se valora
+ * el consumo, y compras y costo de consumo pueden contar dos veces el mismo dinero (lo comprado y lo consumido).
+ * Un mes `sinRegistros` no tiene compras, gastos ni consumos.
+ */
+export function costosDelMes({ compras, lineas, movimientos, gastos, consumos }, { desde, hasta }) {
+  const c = comprasDelMes(compras, lineas, movimientos, { desde, hasta });
+  const g = gastosDelMes(gastos, { desde, hasta });
+  const k = consumoDelMes(consumos, movimientos, { desde, hasta });
+  const totalPreliminar = new Decimal(c.totalGeneral).plus(g.total).plus(k.totalCostosRegistrados);
+  return {
+    compras: { total: c.totalGeneral, cantidadCompras: c.cantidadCompras, cantidadLineas: c.cantidadLineas },
+    gastos: { total: g.total, cantidadGastos: g.cantidadGastos, relacionados: { cantidad: g.cantidadRelacionados, total: g.totalRelacionados } },
+    consumo: { total: k.totalCostosRegistrados, cantidadConsumos: k.cantidadConsumos, consumosSinCosto: k.consumosSinCosto },
+    totalPreliminar: totalPreliminar.toFixed(2),
+    sinRegistros: c.cantidadCompras + g.cantidadGastos + k.cantidadConsumos === 0,
+  };
+}
+
+/**
+ * Los meses 'AAAA-MM' de un año que ya empezaron: los doce si el año ya terminó; solo hasta el mes actual (`mesActual`, en hora de
+ * Costa Rica) si es el año en curso; ninguno si el año todavía no empezó (no se inventan meses futuros «vacíos»).
+ */
+export function mesesDelReporteAnual(meses, mesActual) {
+  return meses.filter((mes) => mes <= mesActual);
+}
+

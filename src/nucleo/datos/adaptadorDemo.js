@@ -25,7 +25,9 @@ import { hoyEnCostaRica } from '../../compartido/utilidades/formato.js';
 import {
   normalizarConsultaMovimientos, filtrarMovimientos, consolidarMovimientos as consolidar, existenciaAlMovimiento,
 } from './movimientos.js';
-import { validarMes, inventarioAlCierre as calcularCierre, resumenDelMes, comprasDelMes } from './reportes.js';
+import {
+  validarMes, validarAnio, inventarioAlCierre as calcularCierre, resumenDelMes, comprasDelMes, gastosDelMes, consumoDelMes, costosDelMes, mesesDelReporteAnual,
+} from './reportes.js';
 import {
   validarUnidad, detectarUnidadDuplicada, errorUnidadDuplicada, filtrarUnidades,
   UNIDADES_SUGERIDAS, ESTADOS_UNIDAD, CONVERSIONES_GENERALES_SUGERIDAS,
@@ -942,6 +944,76 @@ export function crearAdaptadorDemo({ almacen = crearAlmacen(), retardoMs = 150, 
           mes, desde, hasta, grupos, totalGeneral: resultado.totalGeneral,
           cantidadCompras: resultado.cantidadCompras, cantidadLineas: resultado.cantidadLineas,
         };
+      },
+      // ---- V10: gastos, consumo y costos totales (SOLO LECTURA; ninguna cifra es oficial)
+      async gastosMensuales(consulta) {
+        await esperar(retardoMs);
+        exigirSesion();
+        const { mes, desde, hasta } = validarMes(consulta?.mes);
+        const resultado = gastosDelMes(leerGastos(), { desde, hasta });
+        const vista = crearVistaDeGasto();
+        const grupos = resultado.grupos
+          .map((g) => ({
+            concepto: g.concepto, gastos: g.gastos.map(vista), subtotal: g.subtotal, cantidadGastos: g.cantidadGastos,
+            relacionados: { cantidad: g.cantidadRelacionados, total: g.totalRelacionados },
+          }))
+          .sort((a, b) => a.concepto.localeCompare(b.concepto, 'es'));
+        return {
+          mes, desde, hasta, grupos, totalGeneral: resultado.total, cantidadGastos: resultado.cantidadGastos,
+          relacionados: { cantidad: resultado.cantidadRelacionados, total: resultado.totalRelacionados },
+        };
+      },
+      async consumoMensual(consulta) {
+        await esperar(retardoMs);
+        exigirSesion();
+        const { mes, desde, hasta } = validarMes(consulta?.mes);
+        const { consumos, movimientos } = leerInventario();
+        const ayudas = crearAyudasDeReporte();
+        const resultado = consumoDelMes(consumos, movimientos, { desde, hasta });
+        const grupos = resultado.grupos
+          .map((g) => ({
+            producto: ayudas.producto(g.productoId), unidadBase: ayudas.unidad(g.unidadBaseId),
+            consumos: g.consumos.map(({ consumo, movimiento }) => ({
+              id: consumo.id, movimientoId: movimiento.id, fechaRegistro: consumo.fechaRegistro, cantidad: movimiento.cantidadOriginal,
+              unidad: ayudas.unidad(movimiento.unidadOriginalId), presentacion: ayudas.presentacion(movimiento.presentacionOriginalId),
+              cantidadBase: movimiento.cantidadBase,
+              // costo registrado MANUALMENTE; sin costo = faltante (null), nunca 0
+              costoImporte: consumo.costoImporte ?? null, costoOrigen: consumo.costoOrigen ?? null, nota: consumo.nota ?? null,
+            })),
+            subtotalCantidadBase: g.subtotalCantidadBase, costosRegistrados: g.subtotalCosto,
+            cantidadConsumos: g.cantidadConsumos, consumosSinCosto: g.consumosSinCosto,
+          }))
+          .sort(ayudas.porNombre);
+        return {
+          mes, desde, hasta, grupos, totalCostosRegistrados: resultado.totalCostosRegistrados,
+          cantidadConsumos: resultado.cantidadConsumos, consumosSinCosto: resultado.consumosSinCosto,
+        };
+      },
+      async costosMensuales(consulta) {
+        await esperar(retardoMs);
+        exigirSesion();
+        const { mes, desde, hasta } = validarMes(consulta?.mes);
+        const inventario = leerInventario();
+        const r = costosDelMes(
+          { compras: inventario.compras, lineas: inventario.compraLineas, movimientos: inventario.movimientos, gastos: leerGastos(), consumos: inventario.consumos },
+          { desde, hasta },
+        );
+        // El total es PRELIMINAR (componentes por confirmar): por eso se llama totalPreliminar y nunca «total».
+        return { mes, desde, hasta, componentes: { compras: r.compras, gastos: r.gastos, consumo: r.consumo }, totalPreliminar: r.totalPreliminar, sinRegistros: r.sinRegistros };
+      },
+      async costosDelAnio(consulta) {
+        await esperar(retardoMs);
+        exigirSesion();
+        const { anio, meses } = validarAnio(consulta?.anio);
+        const inventario = leerInventario();
+        const datos = { compras: inventario.compras, lineas: inventario.compraLineas, movimientos: inventario.movimientos, gastos: leerGastos(), consumos: inventario.consumos };
+        const filas = mesesDelReporteAnual(meses, hoyEnCostaRica().slice(0, 7)).map((m) => {
+          const { desde, hasta } = validarMes(m);
+          const r = costosDelMes(datos, { desde, hasta });
+          return { mes: m, compras: r.compras.total, gastos: r.gastos.total, consumo: r.consumo.total, totalPreliminar: r.totalPreliminar, sinRegistros: r.sinRegistros };
+        });
+        const mesesConRegistros = filas.filter((f) => !f.sinRegistros).length;
+        return { anio, meses: filas, mesesConRegistros, mesesSinRegistros: filas.length - mesesConRegistros };
       },
     },
     compras: {

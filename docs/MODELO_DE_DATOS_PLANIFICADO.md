@@ -67,6 +67,13 @@ Todas las tablas incluyen `creado_en` y, cuando aplica, `creado_por` y `actualiz
 - Los importes se suman con `numeric` exacto (nunca coma flotante); `total_general` es la suma de los subtotales y vale `0.00` si no hay compras.
 - Todo es de **solo lectura**: el rol que ejecuta estas consultas no necesita permisos de escritura.
 
+## Versión 10 — reportes mensuales de gastos, consumo y costos (sin tablas nuevas)
+**Construida en la V10** (ver `ESTADO_V10.md`). **No crea tablas ni campos:** solo consulta `gastos`, `consumos`, `movimientos`, `compras`, `compra_lineas`, `productos`, `unidades` y `presentaciones`. Recomendaciones para una base real:
+- **Gastos del mes:** filtrar `gastos` por `fecha_gasto` (la fecha que eligió el usuario, **no** `registrado_en`) y agrupar por el concepto normalizado (minúsculas y sin tildes). Un gasto con `compra_id` es un gasto **relacionado**: sigue siendo un importe aparte y **no** se suma al total de la compra. Índice recomendado: `gastos (fecha_gasto)`.
+- **Consumo del mes:** unir `consumos` con su movimiento (`movimiento_id`) para la cantidad en la unidad base, y filtrar por el día de `fecha_registro` en `America/Costa_Rica`. Los costos son los de `consumos.costo_importe` (origen `manual`); un consumo con `costo_importe` nulo es un **faltante** (se cuenta aparte) y nunca se trata como cero. Índice recomendado: la expresión del día en hora de Costa Rica sobre `consumos (fecha_registro)`.
+- **Costos mensuales:** tres consultas independientes (compras, gastos y consumo) cuyos importes se muestran **separados**; el total es solo una suma **preliminar** calculada al presentar, nunca almacenada. **No se guarda ningún promedio ni total mensual**: son vistas de pantalla (el hogar todavía no aprobó qué categorías forman el total ni la fórmula).
+- Los importes se suman con `numeric` exacto (nunca coma flotante). Todo es de **solo lectura**: el rol que ejecuta estas consultas no necesita permisos de escritura.
+
 ## Versión 11 — conteos
 - **conteos:** id, iniciado_en, finalizado_en, estado (`en_curso`|`finalizado`), usuario_id, nota.
 - **conteo_lineas:** id, conteo_id, producto_id, cantidad_fisica, unidad_id, cantidad_fisica_base, existencia_digital_base (copia al contar), diferencia.

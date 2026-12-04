@@ -9,6 +9,10 @@
 //
 // El historial de costos de adquisición (lo que costó cada línea de compra) es información REAL y se muestra tal cual, sin
 // rotularla como promedio y sin promediarla.
+//
+// (V10) Aquí también vive el PROMEDIO PRELIMINAR de los costos totales mensuales (RF-035): una vista de referencia, siempre rotulada
+// «Preliminar», que NUNCA es una cifra oficial y NO aparece en la vista imprimible.
+import { Decimal } from '../../compartido/utilidades/decimales.js';
 
 export const TEXTO_COSTO_PENDIENTE = 'Pendiente de definición';
 
@@ -51,3 +55,28 @@ export function costoPromedioParaMostrar(historial) {
 export function periodoCerrado(dia) {
   return false;
 }
+
+export const ROTULO_PRELIMINAR = 'Preliminar, fórmula pendiente de aprobación';
+
+/**
+ * PROMEDIO PRELIMINAR de los costos totales mensuales (RF-035). NO ES UNA CIFRA OFICIAL: la fórmula del hogar está pendiente.
+ * `meses`: [{ mes, totalPreliminar (texto decimal), sinRegistros }] (los de un reporte anual).
+ *
+ * SUPUESTO PROVISIONAL (para tener una vista de referencia; el hogar debe confirmarlo): promedio simple (media aritmética) de los
+ * totales de los meses CON registros. Los meses sin registros NO se incluyen y se cuentan aparte: qué se hace con ellos, qué período
+ * usa el promedio y qué categorías forman el total están pendientes. Cada total mensual ya es preliminar (componentes por confirmar).
+ * Redondeo a 2 decimales (half-up). Devuelve { disponible, promedio (texto con 2 decimales o null), mesesIncluidos, mesesSinRegistros, rotulo }.
+ */
+export function calcularPromedioMensualPreliminar(meses) {
+  const lista = Array.isArray(meses) ? meses : [];
+  const conRegistros = lista.filter((m) => !m.sinRegistros);
+  const mesesSinRegistros = lista.length - conRegistros.length;
+  const rotulo = ROTULO_PRELIMINAR;
+  if (conRegistros.length === 0) return { disponible: false, promedio: null, mesesIncluidos: 0, mesesSinRegistros, rotulo };
+  const suma = conRegistros.reduce((t, m) => t.plus(m.totalPreliminar), new Decimal(0));
+  return {
+    disponible: true, promedio: suma.div(conRegistros.length).toFixed(2, Decimal.ROUND_HALF_UP),
+    mesesIncluidos: conRegistros.length, mesesSinRegistros, rotulo,
+  };
+}
+
