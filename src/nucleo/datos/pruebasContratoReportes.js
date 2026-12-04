@@ -56,7 +56,8 @@ export function ejecutarPruebasContratoReportes(nombre, crearAdaptador, credenci
 
     it('es solo lectura: no ofrece exportar ni modificar nada', async () => {
       const { r } = await conSesion();
-      expect(Object.keys(r).sort()).toEqual(['comprasMensuales', 'inventarioAlCierre', 'resumenMovimientos']);
+      // V9 más V10 (gastos, consumo y costos totales): todo de solo lectura y ninguna operación de promedio
+      expect(Object.keys(r).sort()).toEqual(['comprasMensuales', 'consumoMensual', 'costosDelAnio', 'costosMensuales', 'gastosMensuales', 'inventarioAlCierre', 'resumenMovimientos']);
     });
 
     it('rechaza un mes que falta o no es válido, con el mensaje en campos.mes (VALIDACION)', async () => {

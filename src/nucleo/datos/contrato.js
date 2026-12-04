@@ -158,6 +158,24 @@
  *                                                totalGeneral, cantidadCompras, cantidadLineas }>
  *         // El mes se cuenta por la fecha de la COMPRA (fechaCompra). Costos tal como se registraron (sin promediar). totalGeneral = suma de los subtotales.
  *   }                                // No existe exportar ni modificar: los reportes solo se consultan.
+ *   // Versión 10 (solo lectura, misma sección `reportes`): gastos, consumo y costos totales. Ninguna cifra es oficial.
+ *     gastosMensuales({ mes })     -> Promise<{ mes, desde, hasta, grupos: [{ concepto, gastos: Gasto[], subtotal, cantidadGastos, relacionados: { cantidad, total } }],
+ *                                                totalGeneral, cantidadGastos, relacionados: { cantidad, total } }>
+ *         // El mes se cuenta por la fecha del GASTO (fechaGasto). Agrupado por concepto (sin distinguir mayúsculas ni tildes); orden por concepto. Cada gasto aparece UNA
+ *         // sola vez. Los gastos con compra relacionada se señalan (relacionadoConCompra) y NO cambian el total de la compra. totalGeneral = suma de los subtotales.
+ *     consumoMensual({ mes })      -> Promise<{ mes, desde, hasta, grupos: [{ producto, unidadBase, consumos: [{ id, movimientoId, fechaRegistro, cantidad, unidad, presentacion,
+ *                                                cantidadBase, costoImporte, costoOrigen, nota }], subtotalCantidadBase, costosRegistrados, cantidadConsumos, consumosSinCosto }],
+ *                                                totalCostosRegistrados, cantidadConsumos, consumosSinCosto }>
+ *         // El mes se cuenta por el DÍA de registro del consumo (hora de Costa Rica). Los costos son los registrados MANUALMENTE (costoOrigen 'manual'); un consumo sin costo
+ *         // es un valor FALTANTE (costoImporte null, se cuenta en consumosSinCosto), nunca 0. Los costos registrados van aparte de las cantidades.
+ *     costosMensuales({ mes })     -> Promise<{ mes, desde, hasta, componentes: { compras: { total, cantidadCompras, cantidadLineas },
+ *                                                gastos: { total, cantidadGastos, relacionados: { cantidad, total } },
+ *                                                consumo: { total, cantidadConsumos, consumosSinCosto } }, totalPreliminar, sinRegistros }>
+ *         // Tres componentes SEPARADOS (compras, gastos y costos de consumo no son intercambiables). `totalPreliminar` = su suma y NUNCA es una cifra oficial (componentes por
+ *         // confirmar: el hogar no definió qué categorías forman el total ni cómo se valora el consumo). `sinRegistros`: no hay compras, gastos ni consumos en el mes.
+ *     costosDelAnio({ anio })      -> Promise<{ anio, meses: [{ mes, compras, gastos, consumo, totalPreliminar, sinRegistros }], mesesConRegistros, mesesSinRegistros }>
+ *         // anio = 'AAAA' (VALIDACION campos.anio). Los meses del año que ya empezaron (hora de Costa Rica): los 12 si el año terminó, hasta el mes actual si está en curso, ninguno
+ *         // si todavía no empezó. Los meses sin registros se incluyen y se marcan (sinRegistros). Cada mes coincide con costosMensuales. SOLO LECTURA: no hay ninguna operación de promedio.
  *
  * Usuario:  { id: string, correo: string, nombre: string }
  * MovimientoVista: { id, fechaHora (ISO), tipo, subtipo, sentido, producto: {id, nombre}, cantidadOriginal (texto), unidad: {id, nombre, abreviatura} | null,
@@ -208,7 +226,7 @@ const SECCIONES_REQUERIDAS = {
   presentaciones: ['crearPresentacion', 'editarPresentacion', 'obtenerPresentacion', 'listarPresentaciones', 'cambiarEstadoPresentacion'],
   inventario: ['registrarMovimiento', 'listarExistencias', 'obtenerExistencia', 'verificarConsistencia', 'alCambiarInventario'],
   movimientos: ['listarMovimientos', 'obtenerMovimiento', 'consolidarMovimientos'],
-  reportes: ['inventarioAlCierre', 'resumenMovimientos', 'comprasMensuales'],
+  reportes: ['inventarioAlCierre', 'resumenMovimientos', 'comprasMensuales', 'gastosMensuales', 'consumoMensual', 'costosMensuales', 'costosDelAnio'],
 };
 
 export function validarAdaptador(adaptador) {
