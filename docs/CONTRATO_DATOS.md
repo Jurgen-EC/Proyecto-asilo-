@@ -285,8 +285,30 @@ Todas las operaciones exigen sesión (`SIN_SESION`). **El costo promedio está B
 - Reglas puras reutilizables: `src/nucleo/datos/reportes.js` (`gastosDelMes`, `consumoDelMes`, `costosDelMes`, `validarAnio`, `mesesDelReporteAnual`). Pruebas de contrato reutilizables: `src/nucleo/datos/pruebasContratoReportesCostos.js`.
 - **Para la base real:** sin tablas nuevas; solo lectura. Los importes se suman con `numeric` exacto; los gastos se filtran por `fecha_gasto`; los consumos por el día de `fecha_registro` en `America/Costa_Rica`; las compras por `fecha_compra`.
 
+### 2.13 Versión 11: `conteos` (conciliación: conteo físico contra existencia digital)
+Todas las operaciones exigen sesión (`SIN_SESION`). **REGLA CENTRAL: contar NO modifica el inventario.** Ninguna operación de esta sección crea movimientos ni cambia existencias; un ajuste es otra operación (V12) y siempre pasa por `registrarMovimiento`. Código de error nuevo: `CONTEO_FINALIZADO`.
+
+| Operación | Resultado | Errores |
+|---|---|---|
+| `iniciarConteo({nota, claveIdempotencia})` | `{conteo, repetido}` | `VALIDACION` (`campos.claveIdempotencia`, `nota`), `OPERACION_DUPLICADA` (misma clave con otra nota) |
+| `listarConteos({estado, desde, hasta, productoId, pagina, tamanoPagina})` | `{items: ConteoResumen[], total, pagina, tamanoPagina, totalPaginas}` | `VALIDACION` (`campos.estado`, `desde`, `hasta`), `NO_ENCONTRADO` (producto) |
+| `obtenerConteo(id)` | `Conteo` | `NO_ENCONTRADO` |
+| `registrarCantidadFisica({conteoId, productoId, cantidad, unidadId \| presentacionId})` | `LineaDeConteo` (guarda o **reemplaza** lo contado de ese producto) | `VALIDACION` (`campos.cantidad`, `unidadId`, `productoId`), `NO_ENCONTRADO` (conteo o producto), `CONTEO_FINALIZADO`, `CONVERSION_NO_CONFIGURADA`, `UNIDAD_INCOMPATIBLE` |
+| `quitarCantidadFisica({conteoId, productoId})` | `{conteoId, productoId}` | `NO_ENCONTRADO`, `CONTEO_FINALIZADO` |
+| `finalizarConteo(conteoId)` | `Conteo` (finalizado) | `VALIDACION` (`campos.conteo`: sin productos contados), `NO_ENCONTRADO`, `CONTEO_FINALIZADO` |
+
+- `Conteo`: `{id, estado: 'en_curso'|'finalizado', iniciadoEn, finalizadoEn, nota, iniciadoPor: {id, nombre}, finalizadoPor, cantidadLineas, resumen: {productosContados, coinciden, faltantes, sobrantes}, lineas}` (las líneas, por nombre de producto). `ConteoResumen` es lo mismo **sin** `lineas`.
+- `LineaDeConteo`: `{id, producto: {id, nombre, activo}, cantidadFisica, unidad, presentacion, cantidadFisicaBase, unidadBase, existenciaDigital, diferencia, estado: 'coincide'|'faltante'|'sobrante', existenciaActual, cambioPosterior, contadoEn, contadoPor}`.
+- **Comparación:** `diferencia = cantidadFisicaBase − existenciaDigital`, con decimales exactos y en la unidad base. `faltante`: se contó menos de lo que dice el sistema; `sobrante`: se contó más; `coincide`: igual.
+- **`existenciaDigital` es la existencia al momento de contar** el producto y **no cambia** después; `existenciaActual` es la de hoy y `cambioPosterior` indica que difieren (hubo movimientos después). Si se vuelve a contar el producto, se guarda la existencia de ese momento.
+- **Cantidad contada:** texto decimal; **puede ser 0** («no queda nada»), no negativa, máximo 1.000.000.000. Se indica **o** `unidadId` **o** `presentacionId`. Se convierte a la unidad base con la misma función central de conversión que las compras y las salidas (contar cero también valida la equivalencia); si no hay equivalencia, se rechaza.
+- **Un conteo finalizado no se modifica:** registrar, quitar o finalizar de nuevo lanzan `CONTEO_FINALIZADO`. No se puede finalizar un conteo sin productos contados. Se puede contar solo una parte de los productos (conteo parcial). **No existe** editar ni eliminar un conteo.
+- **`iniciarConteo` es idempotente:** la misma `claveIdempotencia` con la misma nota devuelve el conteo original (`repetido: true`); con otra nota lanza `OPERACION_DUPLICADA`.
+- **`listarConteos`:** el más reciente primero; `estado` = `'en_curso'` o `'finalizado'`; `desde`/`hasta` (`'AAAA-MM-DD'`, inclusivos) se cuentan por el **día en que se inició el conteo**, en hora de Costa Rica; `productoId` devuelve los conteos que incluyen ese producto (así la diferencia de un producto queda consultable en los conteos posteriores).
+- Reglas puras reutilizables: `src/nucleo/datos/conteos.js`. Pruebas de contrato reutilizables: `src/nucleo/datos/pruebasContratoConteos.js`.
+
 ## 3. Secciones previstas (se agregan al construir cada módulo)
-_(Las versiones 2 a 10 ya están en las secciones 2.2 a 2.12; ver `ESTADO_V2.md` a `ESTADO_V10.md`.)_
+_(Las versiones 2 a 11 ya están en las secciones 2.2 a 2.13; ver `ESTADO_V2.md` a `ESTADO_V11.md`.)_
 
 | Versión | Sección | Operaciones |
 |---|---|---|
@@ -297,7 +319,7 @@ _(Las versiones 2 a 10 ya están en las secciones 2.2 a 2.12; ver `ESTADO_V2.md`
 | 7 | `movimientos` (hecha) | `listarMovimientos`, `obtenerMovimiento`, `consolidarMovimientos` (ver 2.9) |
 | 8 | `gastos`, `costos` (hechas) | `registrarGasto`, `listarGastos`, `obtenerGasto`, `listarCostosPorProducto`, `historialCostosAdquisicion(productoId)`, `editarCostoConsumo` (ver 2.10). Costo promedio BLOQUEADO |
 | 9–10 | `reportes` (hechas) | V9: `inventarioAlCierre`, `resumenMovimientos`, `comprasMensuales` (2.11); V10: `gastosMensuales`, `consumoMensual`, `costosMensuales`, `costosDelAnio` (2.12). Promedio mensual: solo vista preliminar, no es del contrato |
-| 11 | `conteos` | `crear`, `registrarCantidadFisica`, `finalizar`, `comparacion(conteoId)` |
+| 11 | `conteos` (V11 hecha) | `iniciarConteo`, `listarConteos`, `obtenerConteo`, `registrarCantidadFisica`, `quitarCantidadFisica`, `finalizarConteo` (ver 2.13) |
 | 12 | `ajustes` | `confirmarAjuste({conteoLineaId, motivo, claveIdempotencia})`, `anularMovimiento({movimientoId, motivo})` |
 | 13 | `desinfecciones` | `registrar`, `marcarDesinfectada({id, cantidad})`, `listar` |
 | 14–15 | `platillos`, `recetas` | CRUD, `estandarizar`, `calcular(recetaId, comensales)` |

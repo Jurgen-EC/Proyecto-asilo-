@@ -177,7 +177,28 @@
  *         // anio = 'AAAA' (VALIDACION campos.anio). Los meses del año que ya empezaron (hora de Costa Rica): los 12 si el año terminó, hasta el mes actual si está en curso, ninguno
  *         // si todavía no empezó. Los meses sin registros se incluyen y se marcan (sinRegistros). Cada mes coincide con costosMensuales. SOLO LECTURA: no hay ninguna operación de promedio.
  *
+ *   conteos: {                     // Versión 11. Conciliación: conteo físico contra existencia digital. Todas exigen sesión (SIN_SESION).
+ *     // REGLA CENTRAL: CONTAR NO MODIFICA EL INVENTARIO. Ninguna operación de esta sección crea movimientos ni cambia existencias.
+ *     iniciarConteo({ nota, claveIdempotencia })  -> Promise<{ conteo: Conteo, repetido }>   // VALIDACION | OPERACION_DUPLICADA (la clave se reutilizó con otra nota)
+ *     listarConteos({ estado, desde, hasta, productoId, pagina, tamanoPagina }) -> Promise<{ items: ConteoResumen[], total, pagina, tamanoPagina, totalPaginas }>
+ *         // estado: 'en_curso' | 'finalizado'; desde/hasta ('AAAA-MM-DD', inclusivos, hora de Costa Rica) según el día en que se inició; productoId: los conteos que lo incluyen.
+ *         // Más reciente primero. Errores: VALIDACION (campos: estado, desde, hasta), NO_ENCONTRADO (producto)
+ *     obtenerConteo(id)                           -> Promise<Conteo>                           // NO_ENCONTRADO
+ *     registrarCantidadFisica({ conteoId, productoId, cantidad, unidadId | presentacionId })
+ *                                                 -> Promise<LineaDeConteo>                    // guarda o REEMPLAZA lo contado de ese producto
+ *         // La cantidad puede ser 0 («no queda nada»). Se pasa a la unidad base del producto con la función de conversión y se guarda la existencia digital
+ *         // AL MOMENTO DE CONTAR. Errores: VALIDACION (campos), NO_ENCONTRADO (conteo o producto), CONTEO_FINALIZADO, CONVERSION_NO_CONFIGURADA, UNIDAD_INCOMPATIBLE
+ *     quitarCantidadFisica({ conteoId, productoId }) -> Promise<{ conteoId, productoId }>     // NO_ENCONTRADO | CONTEO_FINALIZADO
+ *     finalizarConteo(conteoId)                   -> Promise<Conteo>                           // VALIDACION (sin productos contados) | NO_ENCONTRADO | CONTEO_FINALIZADO
+ *   }                                 // No existe editar ni eliminar un conteo finalizado: un conteo finalizado no se modifica.
+ *
  * Usuario:  { id: string, correo: string, nombre: string }
+ * Conteo:   { id, estado: 'en_curso'|'finalizado', iniciadoEn, finalizadoEn, nota, iniciadoPor: {id, nombre}, finalizadoPor, cantidadLineas,
+ *             resumen: { productosContados, coinciden, faltantes, sobrantes }, lineas: LineaDeConteo[] (por nombre de producto) }
+ * ConteoResumen: Conteo sin `lineas`.
+ * LineaDeConteo: { id, producto: {id, nombre, activo}, cantidadFisica, unidad, presentacion, cantidadFisicaBase, unidadBase,
+ *                  existenciaDigital (al contar), diferencia (contado − digital), estado: 'coincide'|'faltante'|'sobrante',
+ *                  existenciaActual, cambioPosterior (hubo movimientos después de contar), contadoEn, contadoPor }
  * MovimientoVista: { id, fechaHora (ISO), tipo, subtipo, sentido, producto: {id, nombre}, cantidadOriginal (texto), unidad: {id, nombre, abreviatura} | null,
  *                    presentacion: {id, nombre} | null, cantidadBase, unidadBase, referencia: { tipo: 'compra'|'salida'|'consumo', id } | null,
  *                    usuario: { id, nombre (null si no se conoce) }, nota }
@@ -227,6 +248,7 @@ const SECCIONES_REQUERIDAS = {
   inventario: ['registrarMovimiento', 'listarExistencias', 'obtenerExistencia', 'verificarConsistencia', 'alCambiarInventario'],
   movimientos: ['listarMovimientos', 'obtenerMovimiento', 'consolidarMovimientos'],
   reportes: ['inventarioAlCierre', 'resumenMovimientos', 'comprasMensuales', 'gastosMensuales', 'consumoMensual', 'costosMensuales', 'costosDelAnio'],
+  conteos: ['iniciarConteo', 'listarConteos', 'obtenerConteo', 'registrarCantidadFisica', 'quitarCantidadFisica', 'finalizarConteo'],
 };
 
 export function validarAdaptador(adaptador) {

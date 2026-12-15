@@ -4,6 +4,7 @@ import { crearDatos } from '../nucleo/datos/index.js';
 import { ejecutarPruebasContratoMovimientos } from '../nucleo/datos/pruebasContratoMovimientos.js';
 import { ejecutarPruebasContratoReportes } from '../nucleo/datos/pruebasContratoReportes.js';
 import { ejecutarPruebasContratoReportesCostos } from '../nucleo/datos/pruebasContratoReportesCostos.js';
+import { ejecutarPruebasContratoConteos } from '../nucleo/datos/pruebasContratoConteos.js';
 import { ejecutarPruebasContratoCostos } from '../nucleo/datos/pruebasContratoCostos.js';
 
 ejecutarPruebasDeContrato(
@@ -42,6 +43,12 @@ ejecutarPruebasContratoReportes(
 );
 
 ejecutarPruebasContratoReportesCostos(
+  'adaptador demo',
+  () => crearAdaptadorDemo({ retardoMs: 0 }),
+  { correo: USUARIO_DEMO.correo, clave: CLAVE_DEMO },
+);
+
+ejecutarPruebasContratoConteos(
   'adaptador demo',
   () => crearAdaptadorDemo({ retardoMs: 0 }),
   { correo: USUARIO_DEMO.correo, clave: CLAVE_DEMO },
