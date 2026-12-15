@@ -265,3 +265,12 @@ a:focus-visible, select:focus-visible, button:focus-visible, .tarjeta--enlace:fo
 @media print {
   .tabla .fila-grupo th { background: #eee; }
 }
+
+/* Conteos físicos (V11) */
+.etiqueta--en_curso { color: var(--aviso-texto); background: var(--aviso); border-color: var(--aviso-texto); }
+.etiqueta--finalizado, .etiqueta--coincide { color: var(--exito); border-color: var(--exito); }
+.etiqueta--faltante { color: var(--error); border-color: var(--error); }
+.etiqueta--sobrante { color: var(--primario); border-color: var(--primario); }
+.resumen-conteo { list-style: none; display: flex; gap: .5rem 1.5rem; flex-wrap: wrap; padding: 0; margin: .5rem 0 1rem; }
+.tabla__acciones { white-space: nowrap; }
+.formulario-modulo textarea { padding: .5rem .75rem; border: 1px solid var(--borde); border-radius: 8px; font: inherit; background: var(--superficie); color: var(--texto); width: 100%; }

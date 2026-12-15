@@ -75,8 +75,12 @@ Todas las tablas incluyen `creado_en` y, cuando aplica, `creado_por` y `actualiz
 - Los importes se suman con `numeric` exacto (nunca coma flotante). Todo es de **solo lectura**: el rol que ejecuta estas consultas no necesita permisos de escritura.
 
 ## Versión 11 — conteos
-- **conteos:** id, iniciado_en, finalizado_en, estado (`en_curso`|`finalizado`), usuario_id, nota.
-- **conteo_lineas:** id, conteo_id, producto_id, cantidad_fisica, unidad_id, cantidad_fisica_base, existencia_digital_base (copia al contar), diferencia.
+**Construida en la V11** (ver `ESTADO_V11.md`). **Regla central: contar no modifica el inventario**: estas tablas son independientes de `movimientos` y `existencias`, y las operaciones de conteo nunca escriben en ellas.
+- **conteos:** id, estado (`en_curso`|`finalizado`), iniciado_en, finalizado_en (nulo mientras está en curso), usuario_id (quien lo inició), finalizado_por, nota (hasta 500 caracteres), clave_idempotencia (única).
+- **conteo_lineas:** id, conteo_id, producto_id, cantidad_fisica decimal(14,4) ≥ 0, unidad_id, presentacion_id (opcional; la unidad o la presentación con la que se contó), factor_aplicado, conversion_id, redondeado, cantidad_fisica_base decimal(14,4) ≥ 0, unidad_base_id, existencia_digital_base (**copia de la existencia al momento de contar**), diferencia (cantidad_fisica_base − existencia_digital_base), estado (`coincide`|`faltante`|`sobrante`), contado_por, creado_en, actualizado_en. Única por (`conteo_id`, `producto_id`): contar un producto otra vez **reemplaza** la línea.
+- **Un conteo finalizado es inmutable:** sus líneas no se editan ni se borran (restricción o disparador en la base). Terminar un conteo es una sola operación atómica; no se puede finalizar sin líneas.
+- **Existencia actual** (para avisar que cambió desde el conteo): se lee de `existencias` en el momento de consultar; no se guarda en el conteo.
+- **Índices recomendados:** `conteos (iniciado_en)`, `conteos (estado)`, `conteo_lineas (conteo_id)` y `conteo_lineas (producto_id)` (para el historial por producto). Las fechas del historial se cuentan por el día de `iniciado_en` en `America/Costa_Rica`.
 
 ## Versión 12 — ajustes
 - **ajustes:** id, conteo_linea_id (único), producto_id, cantidad_previa, cantidad_nueva, diferencia, motivo (≥ 10 caracteres), usuario_id, movimiento_id.

@@ -11,6 +11,7 @@ export const CODIGOS = Object.freeze({
   NOMBRE_DUPLICADO: 'NOMBRE_DUPLICADO',
   CONVERSION_NO_CONFIGURADA: 'CONVERSION_NO_CONFIGURADA',
   UNIDAD_INCOMPATIBLE: 'UNIDAD_INCOMPATIBLE',
+  CONTEO_FINALIZADO: 'CONTEO_FINALIZADO',
   DESCONOCIDO: 'DESCONOCIDO',
 });
 
@@ -25,6 +26,7 @@ export const MENSAJES = Object.freeze({
   NOMBRE_DUPLICADO: 'Ya existe un producto con ese nombre.',
   CONVERSION_NO_CONFIGURADA: 'No hay una equivalencia configurada entre esas unidades para este producto. Configurala en la pestaña Conversiones del producto.',
   UNIDAD_INCOMPATIBLE: 'Esas unidades miden cosas distintas (por ejemplo masa y volumen) y no se pueden convertir sin una equivalencia configurada para este producto.',
+  CONTEO_FINALIZADO: 'Este conteo ya está finalizado y no se puede modificar.',
   DESCONOCIDO: 'Ocurrió un error inesperado. Intentá de nuevo.',
 });
 

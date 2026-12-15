@@ -29,6 +29,9 @@ import {
   validarMes, validarAnio, inventarioAlCierre as calcularCierre, resumenDelMes, comprasDelMes, gastosDelMes, consumoDelMes, costosDelMes, mesesDelReporteAnual,
 } from './reportes.js';
 import {
+  validarInicioDeConteo, validarCantidadFisica, calcularDiferencia, resumenDeLineas, normalizarConsultaConteos, conteoCumpleFiltros,
+} from './conteos.js';
+import {
   validarUnidad, detectarUnidadDuplicada, errorUnidadDuplicada, filtrarUnidades,
   UNIDADES_SUGERIDAS, ESTADOS_UNIDAD, CONVERSIONES_GENERALES_SUGERIDAS,
 } from './unidades.js';
@@ -52,6 +55,7 @@ const LLAVE_PRODUCTOS = 'inventario.demo.productos';
 const LLAVE_UNIDADES = 'inventario.demo.unidades';
 const LLAVE_PRESENTACIONES = 'inventario.demo.presentaciones';
 const LLAVE_CONVERSIONES = 'inventario.demo.conversiones';
+const LLAVE_CONTEOS = 'inventario.demo.conteos'; // conteos físicos (V11): NO forman parte de las existencias, van en su propia clave
 const LLAVE_GASTOS = 'inventario.demo.gastos'; // gastos (V8): no forman parte de las existencias, van en su propia clave
 const LLAVE_INVENTARIO = 'inventario.demo.inventario'; // movimientos y existencias, en UNA sola clave: se escriben juntos o no se escribe nada
 
@@ -471,6 +475,62 @@ export function crearAdaptadorDemo({ almacen = crearAlmacen(), retardoMs = 150, 
     const registro = listaDe(inventario, clase).find((r) => r.id === id);
     if (!registro) throw new ErrorDatos(CODIGOS.NO_ENCONTRADO);
     return crearVistas(inventario, clase)(registro);
+  }
+
+  // CONTEOS FÍSICOS (V11). Un conteo registra lo que se contó y lo compara con la existencia digital. NUNCA escribe en
+  // LLAVE_INVENTARIO: contar no crea movimientos ni cambia existencias (un ajuste es otra operación, de la V12).
+  function leerConteos() {
+    try {
+      const o = JSON.parse(almacen.getItem(LLAVE_CONTEOS) ?? 'null');
+      if (o && Array.isArray(o.conteos) && Array.isArray(o.lineas)) return o;
+    } catch { /* se trata como vacío */ }
+    return { conteos: [], lineas: [] };
+  }
+  const guardarConteos = (estado) => almacen.setItem(LLAVE_CONTEOS, JSON.stringify(estado));
+
+  function crearVistaDeConteo() {
+    const productos = new Map(leerProductos().map((p) => [p.id, p]));
+    const unidades = new Map(leerUnidades().map((u) => [u.id, u]));
+    const presentaciones = new Map(leerPresentaciones().map((p) => [p.id, p]));
+    const existencias = new Map(leerInventario().existencias.map((x) => [x.productoId, x.cantidadBase]));
+    const unidad = (id) => { const u = unidades.get(id); return u ? { id: u.id, nombre: u.nombre, abreviatura: u.abreviatura } : null; };
+    const persona = (id) => (id ? { id, nombre: nombreDeUsuario(id) } : null);
+    const vistaDeLinea = (l) => {
+      const actual = existencias.get(l.productoId) ?? '0';
+      const producto = productos.get(l.productoId);
+      return {
+        id: l.id, producto: { id: l.productoId, nombre: producto?.nombre ?? '', activo: producto ? producto.activo : false },
+        cantidadFisica: l.cantidadFisica, unidad: unidad(l.unidadId),
+        presentacion: l.presentacionId ? { id: l.presentacionId, nombre: presentaciones.get(l.presentacionId)?.nombre ?? '' } : null,
+        cantidadFisicaBase: l.cantidadFisicaBase, unidadBase: unidad(l.unidadBaseId),
+        existenciaDigital: l.existenciaDigitalBase, diferencia: l.diferencia, estado: l.estado, // lo que valía al CONTAR: no cambia
+        existenciaActual: actual, cambioPosterior: !new Decimal(actual).equals(l.existenciaDigitalBase), // por si hubo movimientos después de contar
+        contadoEn: l.actualizadoEn, contadoPor: persona(l.contadoPor),
+      };
+    };
+    const vistaDeConteo = (c, lineas, { conLineas }) => {
+      const propias = lineas.filter((l) => l.conteoId === c.id);
+      const resultado = {
+        id: c.id, estado: c.estado, iniciadoEn: c.iniciadoEn, finalizadoEn: c.finalizadoEn, nota: c.nota,
+        iniciadoPor: persona(c.usuarioId), finalizadoPor: persona(c.finalizadoPor),
+        cantidadLineas: propias.length, resumen: resumenDeLineas(propias),
+      };
+      if (conLineas) {
+        resultado.lineas = propias.map(vistaDeLinea).sort((a, b) => a.producto.nombre.localeCompare(b.producto.nombre, 'es'));
+      }
+      return resultado;
+    };
+    return { vistaDeLinea, vistaDeConteo };
+  }
+  function exigirConteo(estado, id) {
+    const conteo = estado.conteos.find((c) => c.id === id);
+    if (!conteo) throw new ErrorDatos(CODIGOS.NO_ENCONTRADO);
+    return conteo;
+  }
+  function exigirConteoAbierto(estado, id) {
+    const conteo = exigirConteo(estado, id);
+    if (conteo.estado !== 'en_curso') throw new ErrorDatos(CODIGOS.CONTEO_FINALIZADO);
+    return conteo;
   }
 
   // GASTOS (V8). Un gasto es un importe con concepto, opcionalmente ligado a un producto y/o a una compra. NO toca existencias, compras
@@ -1014,6 +1074,131 @@ export function crearAdaptadorDemo({ almacen = crearAlmacen(), retardoMs = 150, 
         });
         const mesesConRegistros = filas.filter((f) => !f.sinRegistros).length;
         return { anio, meses: filas, mesesConRegistros, mesesSinRegistros: filas.length - mesesConRegistros };
+      },
+    },
+    conteos: {
+      // Contar NO modifica el inventario: ninguna de estas operaciones escribe movimientos ni existencias.
+      async iniciarConteo(entrada) {
+        await esperar(retardoMs);
+        return enSerie(() => {
+          try {
+            const usuario = exigirSesion();
+            const n = validarInicioDeConteo(entrada);
+            const estado = leerConteos();
+            // Idempotencia: reenviar el mismo inicio devuelve el conteo original; la misma clave con otra nota se rechaza.
+            const previo = estado.conteos.find((c) => c.claveIdempotencia === n.claveIdempotencia);
+            if (previo) {
+              if ((previo.nota ?? null) !== n.nota) throw errorClaveReutilizada();
+              return { conteo: crearVistaDeConteo().vistaDeConteo(previo, estado.lineas, { conLineas: true }), repetido: true };
+            }
+            const conteo = {
+              id: generarId(), estado: 'en_curso', iniciadoEn: new Date().toISOString(), finalizadoEn: null,
+              usuarioId: usuario.id, finalizadoPor: null, nota: n.nota, claveIdempotencia: n.claveIdempotencia,
+            };
+            guardarConteos({ ...estado, conteos: [...estado.conteos, conteo] });
+            return { conteo: crearVistaDeConteo().vistaDeConteo(conteo, estado.lineas, { conLineas: true }), repetido: false };
+          } catch (e) {
+            if (e instanceof ErrorDatos) throw e;
+            throw new ErrorDatos(CODIGOS.DESCONOCIDO);
+          }
+        });
+      },
+      async listarConteos(consulta) {
+        await esperar(retardoMs);
+        exigirSesion();
+        const c = normalizarConsultaConteos(consulta);
+        if (c.productoId) exigirProducto(leerProductos(), c.productoId);
+        const estado = leerConteos();
+        const { vistaDeConteo } = crearVistaDeConteo();
+        const filtrados = estado.conteos
+          .map((conteo, posicion) => ({ conteo, posicion }))
+          .filter(({ conteo }) => !c.estado || conteo.estado === c.estado)
+          .filter(({ conteo }) => conteoCumpleFiltros(conteo, estado.lineas.filter((l) => l.conteoId === conteo.id), c))
+          .sort((a, b) => b.conteo.iniciadoEn.localeCompare(a.conteo.iniciadoEn) || b.posicion - a.posicion)
+          .map(({ conteo }) => vistaDeConteo(conteo, estado.lineas, { conLineas: false }));
+        return paginar(filtrados, c.pagina, c.tamanoPagina);
+      },
+      async obtenerConteo(id) {
+        await esperar(retardoMs);
+        exigirSesion();
+        const estado = leerConteos();
+        return crearVistaDeConteo().vistaDeConteo(exigirConteo(estado, id), estado.lineas, { conLineas: true });
+      },
+      // Guarda (o reemplaza) lo contado de un producto. Se puede llamar muchas veces mientras el conteo está en curso.
+      async registrarCantidadFisica(entrada) {
+        await esperar(retardoMs);
+        return enSerie(() => {
+          try {
+            const usuario = exigirSesion();
+            const estado = leerConteos();
+            const idDelConteo = typeof entrada?.conteoId === 'string' ? entrada.conteoId : '';
+            exigirConteoAbierto(estado, idDelConteo);
+            const n = validarCantidadFisica(entrada);
+            const producto = exigirProducto(leerProductos(), n.productoId);
+            if (productoIncompleto(producto)) {
+              const mensaje = 'El producto no tiene unidad base. Completalo en el catálogo de productos.';
+              throw new ErrorDatos(CODIGOS.VALIDACION, mensaje, { productoId: mensaje });
+            }
+            // Pasa a la unidad base con la función central de conversión. Un conteo en cero no se puede convertir (la cantidad debe ser
+            // mayor que cero), así que se valida la equivalencia con 1 y el resultado es 0.
+            const cantidad = new Decimal(n.cantidad);
+            const origen = n.presentacionId ? { presentacionId: n.presentacionId } : n.unidadId;
+            const conv = convertirCantidad({
+              productoId: n.productoId, cantidad: cantidad.isZero() ? '1' : n.cantidad, origen, destino: producto.unidadBaseId,
+              unidades: leerUnidades(), presentaciones: leerPresentaciones(), conversiones: leerConversiones(),
+            });
+            const cantidadFisicaBase = cantidad.isZero() ? '0' : conv.cantidad;
+            const filaExistencia = leerInventario().existencias.find((x) => x.productoId === n.productoId);
+            const existenciaDigitalBase = filaExistencia?.cantidadBase ?? '0'; // la existencia digital AL MOMENTO DE CONTAR
+            const { diferencia, estado: resultado } = calcularDiferencia(cantidadFisicaBase, existenciaDigitalBase);
+            const presentacion = n.presentacionId ? leerPresentaciones().find((p) => p.id === n.presentacionId) : null;
+            const ahora = new Date().toISOString();
+            const previa = estado.lineas.find((l) => l.conteoId === n.conteoId && l.productoId === n.productoId);
+            const linea = {
+              id: previa?.id ?? generarId(), conteoId: n.conteoId, productoId: n.productoId,
+              cantidadFisica: n.cantidad, unidadId: presentacion ? presentacion.unidadId : n.unidadId, presentacionId: conv.presentacionOrigenId,
+              factorAplicado: conv.factor, conversionId: conv.conversionId, redondeado: cantidad.isZero() ? false : conv.redondeado,
+              cantidadFisicaBase, unidadBaseId: producto.unidadBaseId, existenciaDigitalBase, diferencia, estado: resultado,
+              contadoPor: usuario.id, creadoEn: previa?.creadoEn ?? ahora, actualizadoEn: ahora,
+            };
+            const lineas = previa ? estado.lineas.map((l) => (l.id === previa.id ? linea : l)) : [...estado.lineas, linea];
+            guardarConteos({ ...estado, lineas });
+            return crearVistaDeConteo().vistaDeLinea(linea);
+          } catch (e) {
+            if (e instanceof ErrorDatos) throw e;
+            throw new ErrorDatos(CODIGOS.DESCONOCIDO);
+          }
+        });
+      },
+      // Quita lo contado de un producto (para corregir un error) mientras el conteo está en curso.
+      async quitarCantidadFisica({ conteoId, productoId } = {}) {
+        await esperar(retardoMs);
+        return enSerie(() => {
+          exigirSesion();
+          const estado = leerConteos();
+          exigirConteoAbierto(estado, conteoId);
+          const linea = estado.lineas.find((l) => l.conteoId === conteoId && l.productoId === productoId);
+          if (!linea) throw new ErrorDatos(CODIGOS.NO_ENCONTRADO);
+          guardarConteos({ ...estado, lineas: estado.lineas.filter((l) => l.id !== linea.id) });
+          return { conteoId, productoId };
+        });
+      },
+      // Cierra el conteo: desde ese momento ya no se puede modificar.
+      async finalizarConteo(conteoId) {
+        await esperar(retardoMs);
+        return enSerie(() => {
+          const usuario = exigirSesion();
+          const estado = leerConteos();
+          const conteo = exigirConteoAbierto(estado, conteoId);
+          if (!estado.lineas.some((l) => l.conteoId === conteo.id)) {
+            const mensaje = 'Registrá al menos un producto contado antes de finalizar el conteo.';
+            throw new ErrorDatos(CODIGOS.VALIDACION, mensaje, { conteo: mensaje });
+          }
+          const finalizado = { ...conteo, estado: 'finalizado', finalizadoEn: new Date().toISOString(), finalizadoPor: usuario.id };
+          const nuevo = { ...estado, conteos: estado.conteos.map((c) => (c.id === conteo.id ? finalizado : c)) };
+          guardarConteos(nuevo);
+          return crearVistaDeConteo().vistaDeConteo(finalizado, nuevo.lineas, { conLineas: true });
+        });
       },
     },
     compras: {
